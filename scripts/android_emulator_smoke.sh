@@ -8,6 +8,11 @@ adb install -r "$APK"
 adb shell pm clear com.qwazc.embeddedquiz >/dev/null
 adb shell am start -W -n com.qwazc.embeddedquiz/.MainActivity
 sleep 8
+adb exec-out screencap -p > dist/android-gate.png
+
+# Dismiss the launch copyright/about gate with "我知道了".
+adb shell input tap 540 1968
+sleep 2
 adb exec-out screencap -p > dist/android-day.png
 
 # Start on an option near the lower half of the card: left swipe -> next question.
@@ -27,5 +32,5 @@ adb exec-out screencap -p > dist/android-night.png
 
 adb shell uiautomator dump /sdcard/window.xml || true
 adb shell cat /sdcard/window.xml > dist/ui.xml || true
-adb logcat -d -t 800 | grep -E "FATAL EXCEPTION|AndroidRuntime" > dist/crash.txt || true
+adb logcat -d -t 800 | grep -E "FATAL EXCEPTION| E AndroidRuntime:" > dist/crash.txt || true
 test ! -s dist/crash.txt

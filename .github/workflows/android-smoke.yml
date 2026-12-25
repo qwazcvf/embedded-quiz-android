@@ -54,6 +54,7 @@ jobs:
 
           dist = pathlib.Path("dist")
           day = Image.open(dist / "android-day.png").convert("RGB")
+          gate = Image.open(dist / "android-gate.png").convert("RGB")
           q2 = Image.open(dist / "android-q2.png").convert("RGB")
           back = Image.open(dist / "android-back-q1.png").convert("RGB")
           night = Image.open(dist / "android-night.png").convert("RGB")
@@ -68,12 +69,15 @@ jobs:
           forward = changed_percent(day, q2)
           backward = changed_percent(day, back)
           dark = changed_percent(day, night)
+          gate_changed = changed_percent(day, gate)
+          print(f"day vs launch gate changed: {gate_changed:.2f}%")
           print(f"day vs next question changed: {forward:.2f}%")
           print(f"day vs returned question changed: {backward:.2f}%")
           print(f"day vs night changed: {dark:.2f}%")
           print("status bar corner RGB:", day.getpixel((10, 10)), night.getpixel((10, 10)))
           assert forward > 2.0, "left swipe did not visibly change the question"
           assert backward < 0.6, "right swipe did not return to the same clean question"
+          assert gate_changed > 2.0, "launch gate was not dismissed before the page checks"
           assert day.getpixel((10, 10))[0] > 220, "day status bar should be light"
           assert night.getpixel((10, 10))[0] < 15, "night status bar should be black"
           print("ANDROID EMULATOR SMOKE PASSED")
