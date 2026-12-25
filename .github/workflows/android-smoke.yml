@@ -1,0 +1,113 @@
+name: Android emulator smoke test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Build signed release APK
+        run: gradle --no-daemon assembleRelease
+
+      - name: Install and exercise the app on Android 14
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: |
+            set -euo pipefail
+            mkdir -p dist
+            APK=app/build/outputs/apk/release/app-release.apk
+            adb install -r "$APK"
+            adb shell pm clear com.qwazc.embeddedquiz >/dev/null
+            adb shell am start -W -n com.qwazc.embeddedquiz/.MainActivity
+            sleep 8
+            adb exec-out screencap -p > dist/android-day.png
+            adb shell input swipe 850 1300 180 1300 350
+            sleep 2
+            adb exec-out screencap -p > dist/android-q2.png
+            adb shell input swipe 180 1300 850 1300 350
+            sleep 2
+            adb exec-out screencap -p > dist/android-back-q1.png
+            adb shell input tap 950 145
+            sleep 2
+            adb exec-out screencap -p > dist/android-night.png
+            adb shell uiautomator dump /sdcard/window.xml || true
+            adb shell cat /sdcard/window.xml > dist/ui.xml || true
+            adb logcat -d -t 800 | grep -E "FATAL EXCEPTION|AndroidRuntime" > dist/crash.txt || true
+            test ! -s dist/crash.txt
+
+      - name: Validate screenshot-based swipe, anti-mistap and night theme checks
+        run: |
+          python3 -m pip install pillow --quiet
+          python3 - <<'PY'
+          from PIL import Image, ImageChops
+          import pathlib
+
+          dist = pathlib.Path("dist")
+          day = Image.open(dist / "android-day.png").convert("RGB")
+          q2 = Image.open(dist / "android-q2.png").convert("RGB")
+          back = Image.open(dist / "android-back-q1.png").convert("RGB")
+          night = Image.open(dist / "android-night.png").convert("RGB")
+          assert day.size == q2.size == back.size == night.size == (1080, 2400), day.size
+          box = (0, 480, 1080, 1900)
+
+          def changed_percent(left, right):
+              diff = ImageChops.difference(left.crop(box), right.crop(box)).convert("L")
+              hist = diff.histogram()
+              return 100.0 * sum(hist[12:]) / (diff.width * diff.height)
+
+          forward = changed_percent(day, q2)
+          backward = changed_percent(day, back)
+          dark = changed_percent(day, night)
+          print(f"day vs next question changed: {forward:.2f}%")
+          print(f"day vs returned question changed: {backward:.2f}%")
+          print(f"day vs night changed: {dark:.2f}%")
+          print("status bar corner RGB:", day.getpixel((10, 10)), night.getpixel((10, 10)))
+          assert forward > 2.0, "left swipe did not visibly change the question"
+          assert backward < 0.6, "right swipe did not return to the same clean question"
+          assert day.getpixel((10, 10))[0] > 220, "day status bar should be light"
+          assert night.getpixel((10, 10))[0] < 15, "night status bar should be black"
+          print("ANDROID EMULATOR SMOKE PASSED")
+          PY
+
+      - name: Upload Android smoke screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Android-emulator-smoke
+          path: |
+            dist/android-*.png
+            dist/ui.xml
+            dist/crash.txt
+          if-no-files-found: warn
+          retention-days: 14
